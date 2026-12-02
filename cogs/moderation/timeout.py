@@ -131,6 +131,7 @@ class Mute(commands.Cog):
     @commands.has_permissions(moderate_members=True)
     @bot_has_permissions(moderate_members=True)
     async def mute(self, ctx, user: discord.Member, time: str = None, *, reason=None):
+        is_bot_owner = await self.bot.is_owner(ctx.author)
 
         if user.id == PRIMARY_OWNER_ID:
             return await ctx.send("Bot owner ko server mute/timeout nahi kiya ja sakta.")
@@ -151,7 +152,7 @@ class Mute(commands.Cog):
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
             return await ctx.send(view = embed_to_view(error))
 
-        if ctx.author != ctx.guild.owner and user.top_role >= ctx.author.top_role:
+        if not is_bot_owner and ctx.author != ctx.guild.owner and user.top_role >= ctx.author.top_role:
             error = discord.Embed(color=self.color, description="You can't timeout users having higher or equal role than yours!")
             error.set_author(name="Error Timing Out User")
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))

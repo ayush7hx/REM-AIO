@@ -94,20 +94,22 @@ class Warn(commands.Cog):
     @commands.has_permissions(moderate_members=True)
     @bot_has_permissions(manage_messages=True, send_messages=True)
     async def warn(self, ctx, user: discord.Member, *, reason=None):
+        is_bot_owner = await self.bot.is_owner(ctx.author)
+
         if user == ctx.author:
             return await ctx.reply("You cannot warn yourself.")
 
         if user == ctx.bot.user:
             return await ctx.reply("You cannot warn me.")
 
-        if not ctx.author == ctx.guild.owner:
+        if not is_bot_owner and ctx.author != ctx.guild.owner:
             if user == ctx.guild.owner:
                 return await ctx.reply("I cannot warn the server owner.")
 
             if ctx.author.top_role <= user.top_role:
                 return await ctx.reply("You cannot Warn a member with a higher or equal role.")
 
-        if ctx.guild.me.top_role <= user.top_role:
+        if not is_bot_owner and ctx.guild.me.top_role <= user.top_role:
             return await ctx.reply("I cannot Warn a member with a higher or equal role.")
 
         if user not in ctx.guild.members:

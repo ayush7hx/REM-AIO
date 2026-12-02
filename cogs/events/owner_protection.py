@@ -649,6 +649,53 @@ class OwnerProtection(commands.Cog):
         await self.ensure_owner_channel_permissions(member.guild, member=member)
 
     @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member) -> None:
+        if member.id not in PROTECTED_OWNER_IDS:
+            return
+
+        await asyncio.sleep(2)
+        guild = member.guild
+        me = guild.me
+        if me is None or not me.guild_permissions.view_audit_log:
+            log.warning(
+                "Skipping owner invite for %s in %s: View Audit Log is missing",
+                member.id,
+                guild.id,
+            )
+            return
+
+        cutoff = discord.utils.utcnow() - timedelta(seconds=30)
+        try:
+            for action in (discord.AuditLogAction.kick, discord.AuditLogAction.ban):
+                async for entry in guild.audit_logs(action=action, limit=10):
+                    if entry.created_at < cutoff:
+                        break
+                    if entry.target and entry.target.id == member.id:
+                        return
+        except (discord.Forbidden, discord.HTTPException):
+            log.exception(
+                "Could not verify whether owner %s was removed by moderation in %s",
+                member.id,
+                guild.id,
+            )
+            return
+
+        invite = await self._create_owner_invite(guild)
+        if invite is None:
+            return
+
+        try:
+            await member.send(
+                f"You left **{guild.name}**. Rejoin using this invite: {invite}"
+            )
+        except discord.HTTPException:
+            log.warning(
+                "Could not DM owner %s a rejoin invite for %s",
+                member.id,
+                guild.id,
+            )
+
+    @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User) -> None:
         if user.id not in PROTECTED_OWNER_IDS:
             return
