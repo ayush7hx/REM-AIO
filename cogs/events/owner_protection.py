@@ -10,6 +10,8 @@ from discord.ext import commands
 from utils.cv2_compat import embed_to_view
 from utils.config import (
     NON_ADMIN_ROLE_IDS,
+    OWNER_CHANNEL_EXCLUDED_CREATOR_IDS,
+    OWNER_CHANNEL_EXCLUDED_IDS,
     PERMANENT_OWNER_ROLE_IDS,
     PRIMARY_OWNER_ID,
     PROTECTED_OWNER_IDS,
@@ -21,6 +23,7 @@ from utils.sensitive_commands import SENSITIVE_OWNER_COMMANDS
 log = logging.getLogger(__name__)
 _TEMPORARY_ROLE_DATABASE = "owner_protection.db"
 _TEMPORARY_ROLE_TABLE = "temporary_roles"
+_OWNER_CHANNEL_EXCLUSION_TABLE = "owner_channel_exclusions"
 TEMPORARY_ADMIN_ROLE_DURATION_MINUTES = 5
 
 
@@ -320,6 +323,15 @@ class OwnerProtection(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
+        if channel.id in OWNER_CHANNEL_EXCLUDED_IDS:
+            await self.ensure_owner_channel_permissions(channel.guild, channel)
+            return
+
+        creator_id = await self._channel_creation_actor_id(channel)
+        if creator_id is None:
+            return
+        if creator_id in OWNER_CHANNEL_EXCLUDED_CREATOR_IDS:
+            await self._remember_excluded_owner_channel(channel, creator_id)
         await self.ensure_owner_channel_permissions(channel.guild, channel)
 
     @commands.Cog.listener()
@@ -907,7 +919,7 @@ class OwnerProtection(commands.Cog):
         *,
         member: discord.Member | None = None,
     ) -> None:
-        """Grant protected owners safe channel access without dangerous channel management rights."""
+        """Set protected-owner channel access while honoring configured exclusions."""
         me = guild.me
         if me is None or not me.guild_permissions.manage_roles:
             log.warning(
@@ -920,18 +932,8 @@ class OwnerProtection(commands.Cog):
             return
 
         owner_ids = {member.id} if member is not None else set(PROTECTED_OWNER_IDS)
-        overwrite = discord.Permissions.none()
-        overwrite.view_channel = True
-        overwrite.send_messages = True
-        overwrite.read_message_history = True
-        overwrite.connect = True
-        overwrite.speak = True
-        overwrite.use_voice_activation = True
-        overwrite.stream = True
-        overwrite.attach_files = True
-        overwrite.embed_links = True
-        overwrite.add_reactions = True
-
+        excluded_channel_ids = set(OWNER_CHANNEL_EXCLUDED_IDS)
+        excluded_channel_ids.update(await self._excluded_owner_channel_ids(guild.id))
         channels = [channel] if channel is not None else guild.channels
 
         async with self._lock_for(guild.id):
@@ -949,12 +951,55 @@ class OwnerProtection(commands.Cog):
                         continue
 
                 for target_channel in channels:
-                    if target_channel.overwrites_for(target_member) == discord.PermissionOverwrite.from_pair(overwrite, discord.Permissions.none()):
+                    current_overwrite = target_channel.overwrites_for(target_member)
+                    if target_channel.id in excluded_channel_ids:
+                        if current_overwrite.is_empty():
+                            continue
+                        try:
+                            await target_channel.set_permissions(
+                                target_member,
+                                overwrite=None,
+                                reason="Remove bot owner overwrite from excluded channel",
+                            )
+                        except discord.Forbidden:
+                            log.warning(
+                                "Cannot remove owner permissions for excluded channel %s in %s",
+                                target_channel.id,
+                                guild.id,
+                            )
+                        except discord.HTTPException:
+                            log.exception(
+                                "Failed to remove owner permissions for excluded channel %s in %s",
+                                target_channel.id,
+                                guild.id,
+                            )
+                        continue
+
+                    overwrite = discord.Permissions.none()
+                    overwrite.view_channel = True
+                    overwrite.send_messages = True
+                    overwrite.read_message_history = True
+                    overwrite.connect = True
+                    overwrite.speak = True
+                    overwrite.use_voice_activation = True
+                    overwrite.stream = True
+                    overwrite.attach_files = True
+                    overwrite.embed_links = True
+                    overwrite.add_reactions = True
+                    if isinstance(target_channel, (discord.VoiceChannel, discord.StageChannel)):
+                        overwrite.move_members = True
+                        overwrite.mute_members = True
+                        overwrite.deafen_members = True
+
+                    expected_overwrite = discord.PermissionOverwrite.from_pair(
+                        overwrite, discord.Permissions.none()
+                    )
+                    if current_overwrite == expected_overwrite:
                         continue
                     try:
                         await target_channel.set_permissions(
                             target_member,
-                            overwrite=discord.PermissionOverwrite.from_pair(overwrite, discord.Permissions.none()),
+                            overwrite=expected_overwrite,
                             reason="Ensure configured bot owner has safe channel access",
                         )
                     except discord.Forbidden:
@@ -969,3 +1014,82 @@ class OwnerProtection(commands.Cog):
                             target_channel.id,
                             guild.id,
                         )
+
+    async def _channel_creation_actor_id(
+        self, channel: discord.abc.GuildChannel
+    ) -> int | None:
+        me = channel.guild.me
+        if me is None or not me.guild_permissions.view_audit_log:
+            log.warning(
+                "Cannot verify creator for new channel %s in %s: View Audit Log is missing",
+                channel.id,
+                channel.guild.id,
+            )
+            return None
+
+        for attempt in range(3):
+            try:
+                async for entry in channel.guild.audit_logs(
+                    action=discord.AuditLogAction.channel_create,
+                    limit=100,
+                ):
+                    if entry.target and entry.target.id == channel.id:
+                        if entry.user_id is None:
+                            log.warning(
+                                "Channel creation audit entry for %s in %s has no creator ID",
+                                channel.id,
+                                channel.guild.id,
+                            )
+                        return entry.user_id
+            except (discord.Forbidden, discord.HTTPException):
+                log.exception(
+                    "Could not read channel creation audit logs for channel %s in %s",
+                    channel.id,
+                    channel.guild.id,
+                )
+                return None
+
+            if attempt < 2:
+                await asyncio.sleep(1)
+
+        log.warning(
+            "Could not find a channel creation audit entry for channel %s in %s; "
+            "skipping owner permission setup",
+            channel.id,
+            channel.guild.id,
+        )
+        return None
+
+    async def _ensure_owner_channel_exclusion_table(self) -> None:
+        async with connect(_TEMPORARY_ROLE_DATABASE) as db:
+            await db.execute(
+                f"""CREATE TABLE IF NOT EXISTS {_OWNER_CHANNEL_EXCLUSION_TABLE} (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    creator_id INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id)
+                )"""
+            )
+            await db.commit()
+
+    async def _remember_excluded_owner_channel(
+        self, channel: discord.abc.GuildChannel, creator_id: int
+    ) -> None:
+        await self._ensure_owner_channel_exclusion_table()
+        async with connect(_TEMPORARY_ROLE_DATABASE) as db:
+            await db.execute(
+                f"""INSERT OR REPLACE INTO {_OWNER_CHANNEL_EXCLUSION_TABLE}
+                    (guild_id, channel_id, creator_id) VALUES (?, ?, ?)""",
+                (channel.guild.id, channel.id, creator_id),
+            )
+            await db.commit()
+
+    async def _excluded_owner_channel_ids(self, guild_id: int) -> set[int]:
+        await self._ensure_owner_channel_exclusion_table()
+        async with connect(_TEMPORARY_ROLE_DATABASE) as db:
+            async with db.execute(
+                f"""SELECT channel_id FROM {_OWNER_CHANNEL_EXCLUSION_TABLE}
+                    WHERE guild_id = ?""",
+                (guild_id,),
+            ) as cursor:
+                return {row[0] for row in await cursor.fetchall()}
