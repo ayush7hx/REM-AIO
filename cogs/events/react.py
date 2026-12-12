@@ -6,7 +6,7 @@ from pathlib import Path
 
 import discord
 from discord.ext import commands
-from utils.config import PRIMARY_OWNER_ID
+from utils.config import OWNER_IDS
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class React(commands.Cog):
                 or f"<@!{owner}>" in message.content
             ):
                 try:
-                    if owner == PRIMARY_OWNER_ID:
+                    if owner in OWNER_IDS:
                         await message.add_reaction(await self._get_owner_emoji())
                     elif owner == 677952614390038559:
                         
