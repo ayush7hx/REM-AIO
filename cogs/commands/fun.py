@@ -4,6 +4,7 @@ from utils import emojis
 import discord
 import requests
 import aiohttp
+import asyncio
 import datetime
 import random
 import os
@@ -32,6 +33,12 @@ def RandomColor():
   return randcolor
 
 class Fun(commands.Cog):
+  ACTION_IMAGE_CATEGORIES = {
+      "hug": "hug",
+      "kiss": "kiss",
+      "kill": "kill",
+      "punch": "bonk",
+  }
 
   def __init__(self, bot):
     self.bot = bot
@@ -81,27 +88,42 @@ class Fun(commands.Cog):
                 else:
                     return None
                     
-
   async def fetch_image(self, ctx, endpoint):
     async with aiohttp.ClientSession() as session:
         async with session.get(f"https://nekos.life/api/v2/img/{endpoint}") as response:
             if response.status == 200:
                 data = await response.json()
                 return data["url"]
-            else:
-                await ctx.send("Failed to fetch image.")
-
-
-    
+            await ctx.send("Failed to fetch image.")
 
   async def fetch_action_image(self, action):
-        url = f"https://api.waifu.pics/sfw/{action}"
-        try:
-            response = requests.get(url)
-            response.raise_for_status()
-            return response.json().get('url')
-        except requests.exceptions.RequestException:
+        category = self.ACTION_IMAGE_CATEGORIES.get(action)
+        if category is None:
             return None
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=10)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(f"https://api.waifu.pics/sfw/{category}") as response:
+                    if response.status != 200:
+                        return None
+                    data = await response.json()
+            image_url = data.get("url")
+            if isinstance(image_url, str) and image_url.startswith("https://"):
+                return image_url
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
+        return None
+
+  async def send_action(self, ctx, action, description):
+      image_url = await self.fetch_action_image(action)
+      if image_url:
+          embed = discord.Embed(description=description, color=RandomColor())
+          embed.set_image(url=image_url)
+          await ctx.reply(view=embed_to_view(embed))
+      else:
+          await ctx.reply(description)
 
   @commands.command()
   @blacklist_check()
@@ -441,11 +463,7 @@ class Fun(commands.Cog):
       else:
           description = f"{ctx.author.mention} hugged {user.mention} 🥰"
 
-      image_url = await self.fetch_image(ctx, "hug")
-      if image_url:
-          embed = discord.Embed(description=description, color=RandomColor())
-          embed.set_image(url=image_url)
-          await ctx.reply(view = embed_to_view(embed))
+      await self.send_action(ctx, "hug", description)
 
   @commands.command(name="kiss")
   @blacklist_check()
@@ -458,11 +476,7 @@ class Fun(commands.Cog):
       else:
           description = f"{ctx.author.mention} kissed {user.mention} 😳"
 
-      image_url = await self.fetch_image(ctx, "kiss")
-      if image_url:
-          embed = discord.Embed(description=description, color=RandomColor())
-          embed.set_image(url=image_url)
-          await ctx.reply(view = embed_to_view(embed))
+      await self.send_action(ctx, "kiss", description)
 
   @commands.command(name="pat")
   @blacklist_check()
@@ -561,12 +575,35 @@ class Fun(commands.Cog):
           return
 
       description = f"{ctx.author.mention} kills {user.mention} ☠️"
-      image_url = await self.fetch_action_image("kill")
-      if image_url:
-          embed = discord.Embed(description=description, color=discord.Color.random())
-          embed.set_image(url=image_url)
-          await ctx.reply(view = embed_to_view(embed))
-          
+      await self.send_action(ctx, "kill", description)
+
+  @commands.command(name="punch", aliases=["bonk"])
+  @blacklist_check()
+  @ignore_check()
+  @commands.cooldown(1, 3, commands.BucketType.user)
+  async def punch(self, ctx, user: discord.Member = None):
+      if user is None:
+          await ctx.reply(f"{ctx.author.mention}, you can't punch the air! Find someone to punch.")
+          return
+
+      description = f"{ctx.author.mention} punches {user.mention} 👊"
+      await self.send_action(ctx, "punch", description)
+
+  @commands.command(name="sex")
+  @commands.guild_only()
+  @blacklist_check()
+  @ignore_check()
+  @commands.cooldown(1, 3, commands.BucketType.user)
+  async def sex(self, ctx, user: discord.Member = None):
+      if not ctx.channel.is_nsfw():
+          await ctx.reply("This command can only be used in NSFW (age-restricted) channels.")
+          return
+
+      partner = user.mention if user else "someone"
+      await ctx.reply(
+          f"🔞 {ctx.author.mention} and {partner} are keeping things private. "
+          "This is a non-explicit joke command."
+      )
   
     
   @commands.command(name="8ball", aliases=["8b"])
