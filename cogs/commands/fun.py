@@ -38,6 +38,7 @@ class Fun(commands.Cog):
       "kiss": "kiss",
       "kill": "kill",
       "punch": "bonk",
+      "sex": "cuddle",
   }
 
   def __init__(self, bot):
@@ -596,9 +597,10 @@ class Fun(commands.Cog):
   @commands.cooldown(1, 3, commands.BucketType.user)
   async def sex(self, ctx, user: discord.Member = None):
       partner = user.mention if user else "someone"
-      await ctx.reply(
-          f"🔞 {ctx.author.mention} and {partner} are keeping things private. "
-          "This is a non-explicit joke command."
+      await self.send_action(
+          ctx,
+          "sex",
+          f"{ctx.author.mention} shares a cute, cozy moment with {partner} 😊",
       )
   
     
