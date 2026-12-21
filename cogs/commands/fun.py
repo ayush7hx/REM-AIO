@@ -33,12 +33,12 @@ def RandomColor():
   return randcolor
 
 class Fun(commands.Cog):
+  SFW_SEX_GIF_PATH = Path(__file__).resolve().parents[2] / "assets" / "gifs" / "cozy.gif"
   ACTION_IMAGE_CATEGORIES = {
       "hug": "hug",
       "kiss": "kiss",
       "kill": "kill",
       "punch": "bonk",
-      "sex": "cuddle",
   }
 
   def __init__(self, bot):
@@ -597,11 +597,9 @@ class Fun(commands.Cog):
   @commands.cooldown(1, 3, commands.BucketType.user)
   async def sex(self, ctx, user: discord.Member = None):
       partner = user.mention if user else "someone"
-      await self.send_action(
-          ctx,
-          "sex",
-          f"{ctx.author.mention} shares a cute, cozy moment with {partner} 😊",
-      )
+      description = f"{ctx.author.mention} shares a cute, cozy moment with {partner} 😊"
+      with discord.File(self.SFW_SEX_GIF_PATH, filename="cozy.gif") as animation:
+          await ctx.reply(content=description, file=animation)
   
     
   @commands.command(name="8ball", aliases=["8b"])
