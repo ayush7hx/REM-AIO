@@ -357,24 +357,58 @@ class Owner(commands.Cog):
         sent = 0
         failed = 0
         stopped_by_rate_limit = False
+        completed = 0
+        semaphore = asyncio.Semaphore(5)
 
-        for member in members:
-            try:
-                await member.send(message)
-                sent += 1
-            except discord.Forbidden:
-                failed += 1
-            except discord.HTTPException as error:
-                if error.status == 429:
-                    stopped_by_rate_limit = True
-                    break
-                failed += 1
-            await asyncio.sleep(1.5)
+        async def send_to_member(member: discord.Member) -> None:
+            nonlocal sent, failed, stopped_by_rate_limit, completed
+
+            async with semaphore:
+                for attempt in range(2):
+                    try:
+                        await member.send(message)
+                        sent += 1
+                        break
+                    except discord.Forbidden:
+                        failed += 1
+                        break
+                    except discord.HTTPException as error:
+                        if error.status == 429 and attempt == 0:
+                            stopped_by_rate_limit = True
+                            retry_after = max(
+                                1.0,
+                                float(getattr(error, "retry_after", 1.0)),
+                            )
+                            await asyncio.sleep(min(retry_after, 30.0))
+                            continue
+                        failed += 1
+                        break
+                    except (discord.DiscordException, asyncio.TimeoutError):
+                        failed += 1
+                        break
+
+                completed += 1
+                if completed % 25 == 0:
+                    try:
+                        await progress.edit(
+                            content=(
+                                f"Sending announcement... "
+                                f"Sent: **{sent}** | Failed: **{failed}** "
+                                f"| Done: **{completed}/{len(members)}**"
+                            )
+                        )
+                    except discord.HTTPException:
+                        pass
+
+        await asyncio.gather(*(send_to_member(member) for member in members))
 
         status = f"{emojis.TICK} | Sent: **{sent}** | Failed: **{failed}**"
         if stopped_by_rate_limit:
-            status += "\nStopped because Discord returned a rate limit."
-        await progress.edit(content=status)
+            status += "\nDiscord rate limits were detected and retried automatically."
+        try:
+            await progress.edit(content=status)
+        except discord.HTTPException:
+            pass
 
     @announce.command(name="user", aliases=["member"])
     @commands.is_owner()
