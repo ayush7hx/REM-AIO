@@ -1,11 +1,6 @@
-from pathlib import Path
-
 import discord
 from discord.ext import commands
 from utils.cv2_compat import embed_to_view, embeds_to_view
-
-QR_IMAGE_PATH = Path(__file__).resolve().parents[2] / "assets" / "qr" / "payment_qr.png"
-
 
 class QR(commands.Cog):
     def __init__(self, bot):
@@ -25,11 +20,10 @@ class QR(commands.Cog):
             description="Here's you can pay UPI With Below QR",
             color=discord.Color.blurple()
         )
-        embed.set_image(url="attachment://payment_qr.png")
-        await ctx.reply(
-            view=embed_to_view(embed),
-            file=discord.File(QR_IMAGE_PATH, filename="payment_qr.png"),
+        embed.set_image(
+            url="https://cdn.discordapp.com/attachments/1489945683380408381/1565977665876398110/rmh5d83.png?ex=6b35f7da&is=6b34a65a&hm=2663d565b6fcd0b3fba5af5f207a02dc66e58bfe84441b5e5af65013a473799b&"
         )
+        await ctx.reply(view=embed_to_view(embed))
 
     @qr.error
     async def qr_error(self, ctx, error):
